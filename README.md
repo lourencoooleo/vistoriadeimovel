@@ -35,7 +35,11 @@ O app usa a permissão `drive.file`: ele só enxerga os arquivos que ele mesmo c
 4. Para testar sem gastar créditos, crie `ASSINAFY_BASE_URL` com o endereço do sandbox da Assinafy. Apague essa variável quando for usar de verdade.
 5. Faça um novo deploy.
 
-Sem o webhook, tudo funciona do mesmo jeito: use o botão **Verificar assinaturas** no histórico.
+Sem o webhook, tudo funciona do mesmo jeito: use o botão **Atualizar status** no histórico.
+
+No histórico, cada signatário aparece com o próprio status. Para quem ainda não assinou há **Copiar link**, **WhatsApp** (manda o link de assinatura pronto) e **Reenviar e-mail** (a Assinafy só aceita um reenvio a cada 2 minutos por pessoa).
+
+Quando o(a) próprio(a) locatário(a) faz a vistoria, marque a opção ao criar o link, ou ele(a) mesmo(a) marca no celular. O sistema junta os dois papéis num signatário só, porque a Assinafy recusa a mesma pessoa duas vezes no mesmo pedido. Mesmo sem marcar, e-mails repetidos são unidos automaticamente.
 
 ## Variáveis de ambiente
 

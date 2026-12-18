@@ -259,3 +259,14 @@ details[open] summary { margin-bottom: 12px; }
 .sign-status.bad { background: #fde3e3; color: #8f1d1d; }
 .sign-status .meta { color: inherit; opacity: .8; font-size: 13px; margin-top: 2px; }
 code { background: #eef1f5; padding: 1px 6px; border-radius: 6px; font-size: 13.5px; }
+.signers { list-style: none; display: grid; gap: 8px; margin-top: 10px; }
+.signer { border: 1.5px solid var(--line); border-radius: 12px; padding: 12px 14px; background: #fff; }
+.signer.done { background: var(--soft); }
+.signer-top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.signer-role { font-size: 11.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--gold); }
+.signer-name { font-weight: 800; font-size: 15px; margin-top: 2px; }
+.signer-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.signer-acts .btn { min-height: 40px; font-size: 13.5px; padding: 0 12px; }
+.sign-now { display: grid; gap: 8px; margin: 4px 0 18px; text-align: left; }
+.sign-now .btn { min-height: 54px; justify-content: flex-start; padding: 0 16px; }
+.sign-now small { display: block; font-weight: 600; opacity: .75; font-size: 12.5px; }

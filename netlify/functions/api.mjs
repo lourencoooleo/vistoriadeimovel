@@ -172,6 +172,7 @@ async function admin(req, url, p, m) {
       imovel: im, // cópia congelada: editar o imóvel depois não muda esta vistoria
       tipo: x.tipo === "Saída" ? "Saída" : "Entrada",
       vistoriadorNome: str(x.vistoriadorNome, 120),
+      vistoriadorEhLocatario: !!x.vistoriadorEhLocatario,
       status: "aguardando",
       criadaEm: now(),
     };
@@ -356,16 +357,38 @@ const afStatus = (doc) => String(doc?.status?.code || doc?.status || "").toLower
 
 async function afSigner(nome, email) {
   const acc = env("ASSINAFY_ACCOUNT_ID");
-  const found = afList(await afJson(`/accounts/${acc}/signers?search=${encodeURIComponent(email)}&per-page=50`))
+  const achar = async () => afList(await afJson(`/accounts/${acc}/signers?search=${encodeURIComponent(email)}&per-page=100`))
     .find((s) => String(s.email || "").toLowerCase() === email.toLowerCase());
+  const found = await achar();
   if (found) return found.id;
-  const s = await afJson(`/accounts/${acc}/signers`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ full_name: nome, email }),
-  });
-  return s.id;
+  try {
+    const s = await afJson(`/accounts/${acc}/signers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ full_name: nome, email }),
+    });
+    return s.id;
+  } catch (e) {
+    const again = await achar().catch(() => null); // cadastrado em paralelo ou busca anterior incompleta
+    if (again) return again.id;
+    throw e;
+  }
 }
+
+// Junta quem tem o mesmo e-mail num signatário só (ex.: locatário que faz a própria vistoria).
+// A Assinafy recusa a mesma pessoa duas vezes no mesmo pedido de assinatura.
+function unirSignatarios(lista) {
+  const out = [];
+  for (const s of lista) {
+    const email = s.email.toLowerCase();
+    const ja = out.find((x) => x.email.toLowerCase() === email);
+    if (!ja) { out.push({ ...s }); continue; }
+    const novo = s.papel.charAt(0).toLowerCase() + s.papel.slice(1);
+    if (!ja.papel.toLowerCase().split(" e ").includes(novo.toLowerCase())) ja.papel = `${ja.papel} e ${novo}`;
+  }
+  return out;
+}
+const linkPadrao = (base, email) => (base ? `${base}${base.includes("?") ? "&" : "?"}email=${encodeURIComponent(email)}` : "");
 
 // Confere o documento na Assinafy e, se estiver todo assinado, guarda o PDF assinado no Drive.
 async function afSync(v) {
@@ -374,6 +397,24 @@ async function afSync(v) {
   const st = afStatus(doc);
   const pronto = ["metadata_ready", "pending_signature", "certificated", "certificating"].includes(st);
   const patch = { assinafy: { ...v.assinafy, docStatus: st, verificadoEm: now() } };
+  const a = patch.assinafy, asg = doc.assignment || null;
+  if (doc.signing_url) a.signingBase = doc.signing_url;
+  if (asg?.id && !a.assignmentId) a.assignmentId = asg.id;
+  if (Array.isArray(a.signers) && a.signers.length) {
+    const remotos = Array.isArray(asg?.signers) ? asg.signers : [];
+    const urls = Array.isArray(asg?.signing_urls) ? asg.signing_urls : [];
+    a.signers = a.signers.map((s) => {
+      const r = remotos.find((x) => (s.signerId && x.id === s.signerId) || String(x.email || "").toLowerCase() === s.email.toLowerCase());
+      const n = { ...s };
+      if (r?.id) n.signerId = r.id;
+      if (r && typeof r.completed === "boolean") { if (r.completed && !n.assinou) n.assinouEm = now(); n.assinou = r.completed; }
+      const u = urls.find((x) => x.signer_id === n.signerId);
+      if (u?.url) n.url = u.url;
+      if (!n.url) n.url = linkPadrao(a.signingBase, n.email);
+      if (st === "certificated") n.assinou = true;
+      return n;
+    });
+  }
   if (st === "certificated" && !v.assinafy.signedId) {
     const r = await af(`/documents/${docId}/download/certificated`);
     if (!r.ok) throw new HttpError("Assinafy: não consegui baixar o PDF assinado (" + r.status + ").", 502);
@@ -420,7 +461,7 @@ async function afUpload(v) {
   const fd = new FormData();
   fd.append("file", new Blob([bytes], { type: "application/pdf" }), `Termo de Vistoria ${v.codigo}.pdf`);
   const doc = await afJson(`/accounts/${env("ASSINAFY_ACCOUNT_ID")}/documents`, { method: "POST", body: fd });
-  await updateVistoria(v.id, { assinafy: { docId: doc.id, status: "processando", criadoEm: now() } });
+  await updateVistoria(v.id, { assinafy: { docId: doc.id, status: "processando", criadoEm: now(), signingBase: doc.signing_url || "" } });
   return { docId: doc.id, docStatus: afStatus(doc) };
 }
 
@@ -433,18 +474,26 @@ async function afSend(v, signers, message) {
   if (!lista.length) throw new HttpError("Inclua pelo menos um signatário com nome e e-mail.");
   const bad = lista.find((s) => !EMAIL_RE.test(s.email));
   if (bad) throw new HttpError(`E-mail inválido para ${bad.nome}.`);
-  const ids = [];
-  for (const s of lista) ids.push(await afSigner(s.nome, s.email));
+  const unicos = unirSignatarios(lista);
+  for (const s of unicos) s.signerId = await afSigner(s.nome, s.email);
+  // segurança extra: dois e-mails diferentes nunca devem virar o mesmo cadastro, mas se virarem, manda uma vez só
+  const finais = unicos.filter((s, i) => unicos.findIndex((x) => x.signerId === s.signerId) === i);
   const as = await afJson(`/documents/${v.assinafy.docId}/assignments`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       method: "virtual",
-      signers: ids.map((sid) => ({ id: sid, verification_method: "Email", notification_methods: ["Email"] })),
+      signers: finais.map((s) => ({ id: s.signerId, verification_method: "Email", notification_methods: ["Email"] })),
       message: str(message, 500) || `Termo de vistoria de ${v.tipo.toLowerCase()} do imóvel ${v.imovel.apelido}.`,
     }),
   });
-  const assinafy = { ...v.assinafy, status: "enviado", assignmentId: as?.id || null, enviadoEm: now(), signers: lista };
+  const urls = Array.isArray(as?.signing_urls) ? as.signing_urls : [];
+  const base = v.assinafy.signingBase || "";
+  const assinantes = finais.map((s) => ({
+    ...s, assinou: false,
+    url: urls.find((u) => u.signer_id === s.signerId)?.url || linkPadrao(base, s.email),
+  }));
+  const assinafy = { ...v.assinafy, status: "enviado", docStatus: "pending_signature", assignmentId: as?.id || null, enviadoEm: now(), signers: assinantes };
   await updateVistoria(v.id, { assinafy });
   return assinafy;
 }
@@ -462,15 +511,36 @@ async function assinafy(req, id, step, m) {
     await afSend(v, b.signers, b.message);
     return json({ ok: true });
   }
+  if (step === "resend" && m === "POST") {
+    const b = await req.json().catch(() => ({}));
+    let atual = v;
+    if (!atual.assinafy.assignmentId || !(atual.assinafy.signers || []).every((s) => s.signerId)) {
+      await afSync(atual);
+      atual = (await load("vistorias", [])).find((x) => x.id === id);
+    }
+    const s = (atual.assinafy.signers || []).find((x) => x.signerId === b.signerId || x.email.toLowerCase() === String(b.email || "").toLowerCase());
+    if (!s?.signerId) throw new HttpError("Signatário não encontrado neste pedido de assinatura.", 404);
+    if (!atual.assinafy.assignmentId) throw new HttpError("Pedido de assinatura não encontrado na Assinafy.", 409);
+    if (s.assinou) throw new HttpError(`${s.nome} já assinou.`, 409);
+    const r = await afJson(`/documents/${atual.assinafy.docId}/assignments/${atual.assinafy.assignmentId}/signers/${s.signerId}/resend`, { method: "PUT" });
+    const enviado = r?.is_sent !== false;
+    const signers = atual.assinafy.signers.map((x) => (x.signerId === s.signerId ? { ...x, reenviadoEm: now() } : x));
+    await updateVistoria(atual.id, { assinafy: { ...atual.assinafy, signers } });
+    return json({ ok: true, enviado, nome: s.nome });
+  }
   throw new HttpError("Ação inválida.", 404);
 }
+
+const linksPresentes = (a) => (a?.signers || [])
+  .filter((s) => s.papel !== "Locador" && s.url && !s.assinou)
+  .map((s) => ({ papel: s.papel, nome: s.nome, url: s.url }));
 
 // Rotas do link do vistoriador: logo após concluir, ele dispara os convites.
 // Só funciona uma vez e o locador vem sempre do cadastro (o link não escolhe quem é o locador).
 async function assinarPeloLink(req, v, step, m) {
   if (v.status !== "concluida" || !v.pdfId) throw new HttpError("Envie a vistoria antes de pedir as assinaturas.", 409);
   const ja = v.assinafy && ["enviado", "assinado"].includes(v.assinafy.status);
-  if (ja) return json({ ok: true, jaEnviado: true, pronto: true });
+  if (ja) return json({ ok: true, jaEnviado: true, pronto: true, links: linksPresentes(v.assinafy) });
   if (step === "upload" && m === "POST") {
     if (v.assinafy?.docId) return json({ ok: true, docId: v.assinafy.docId });
     return json({ ok: true, ...(await afUpload(v)) });
@@ -489,7 +559,7 @@ async function assinarPeloLink(req, v, step, m) {
       { papel: "Vistoriador(a)", nome: vi.nome, email: vi.email },
     ];
     const a = await afSend(v, signers, `Termo de vistoria de ${v.tipo.toLowerCase()} do imóvel ${v.imovel.apelido} (${v.imovel.endereco}). Confira as informações e as fotos e assine eletronicamente.`);
-    return json({ ok: true, signers: a.signers.map((x) => x.papel), semLocador: !signers.some((x) => x.papel === "Locador") });
+    return json({ ok: true, signers: a.signers.map((x) => x.papel), semLocador: !signers.some((x) => x.papel === "Locador"), links: linksPresentes(a) });
   }
   throw new HttpError("Ação inválida.", 404);
 }
@@ -508,7 +578,7 @@ async function vistoriador(req, url, token, action, m, step) {
       vistoria: {
         codigo: v.codigo, tipo: v.tipo, status: v.status === "aguardando" ? "aberta" : v.status,
         imovel: { apelido: v.imovel.apelido, endereco: v.imovel.endereco, locatario: v.imovel.locatario, locatarioCpf: v.imovel.locatarioCpf, locatarioEmail: v.imovel.locatarioEmail || "", comodos: v.imovel.comodos },
-        vistoriadorNome: v.vistoriadorNome, locadorNome: s.locadorNome, locadorCpf: s.locadorCpf, locadorEmail: s.locadorEmail || "",
+        vistoriadorNome: v.vistoriadorNome, vistoriadorEhLocatario: !!v.vistoriadorEhLocatario, locadorNome: s.locadorNome, locadorCpf: s.locadorCpf, locadorEmail: s.locadorEmail || "",
         concluidaEm: v.concluidaEm || null,
       },
       driveConnected: !!g?.refreshToken,
@@ -592,7 +662,7 @@ async function vistoriador(req, url, token, action, m, step) {
     const parte = (x) => ({ nome: str(x?.nome, 120), email: str(x?.email, 160), cpf: str(x?.cpf, 20) });
     await updateVistoria(v.id, {
       status: "concluida", concluidaEm: now(), resumo: b.resumo || null,
-      partes: { vistoriador: parte(pt.vistoriador), locatario: parte(pt.locatario) },
+      partes: { vistoriador: parte(pt.vistoriador), locatario: parte(pt.locatario), mesmaPessoa: !!pt.mesmaPessoa },
     });
     return json({ ok: true, pdfLink: v.pdfLink, folderLink: v.folderLink });
   }

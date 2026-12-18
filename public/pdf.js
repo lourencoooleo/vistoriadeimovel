@@ -261,7 +261,9 @@
       d.tipo === "Saída"
         ? "Este termo servirá de base para a comparação com a vistoria de entrada e para a apuração de reparos de responsabilidade do(a) locatário(a), ressalvado o desgaste natural decorrente do uso normal."
         : "Este termo servirá de referência para a devolução do imóvel, que deverá ocorrer no estado aqui descrito, ressalvado o desgaste natural decorrente do uso normal. Divergências deverão ser comunicadas ao locador no prazo previsto no contrato de locação.",
-      "O(a) vistoriador(a) declara que as informações e fotografias registradas refletem fielmente o estado do imóvel no momento da vistoria.",
+      d.vistoriador.mesmaPessoa
+        ? "A vistoria foi realizada pelo(a) próprio(a) locatário(a), que declara que as informações e fotografias registradas refletem fielmente o estado do imóvel no momento da vistoria. O locador poderá apontar divergências antes de assinar este termo."
+        : "O(a) vistoriador(a) declara que as informações e fotografias registradas refletem fielmente o estado do imóvel no momento da vistoria.",
     ];
     decl.forEach((p) => {
       font(9.6, "normal"); color(COL.ink);
@@ -275,11 +277,11 @@
     draw(COL.line); doc.setLineWidth(0.3); doc.line(M, y + 2.4, W - M, y + 2.4);
     y += 8;
     const bw = (CW - 6) / 2, bh = 33;
-    const blocks = [
-      { role: "Locador", p: d.locador },
-      { role: "Locatário(a)", p: d.locatario },
-      { role: "Vistoriador(a)", p: d.vistoriador },
-    ];
+    const mesma = d.vistoriador.mesmaPessoa ||
+      (d.vistoriador.email && d.locatario.email && d.vistoriador.email.toLowerCase() === d.locatario.email.toLowerCase());
+    const blocks = mesma
+      ? [{ role: "Locador", p: d.locador }, { role: "Locatário(a) e vistoriador(a)", p: d.locatario }]
+      : [{ role: "Locador", p: d.locador }, { role: "Locatário(a)", p: d.locatario }, { role: "Vistoriador(a)", p: d.vistoriador }];
     ensure(bh * 2 + 30);
     blocks.forEach((b, k) => {
       const x = M + (k % 2) * (bw + 6), yy = y + Math.floor(k / 2) * (bh + 6);

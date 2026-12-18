@@ -144,11 +144,32 @@
       return `<div class="sign-status ok">${ICON.check}<div><b>Assinado por todos</b> em ${dt(a.assinadoEm)}</div></div>
         <div class="row-btns">${a.signedLink ? `<a class="btn btn-primary" href="${esc(a.signedLink)}" target="_blank" rel="noopener">${ICON.file} PDF assinado</a>` : ""}</div>`;
     }
-    const quem = (a.signers || []).map((s) => esc(s.nome.split(" ")[0])).join(", ");
+    const lista = a.signers || [];
+    const faltam = lista.filter((s) => !s.assinou).length;
     return `<div class="sign-status ${a.status === "problema" ? "bad" : "wait"}">${a.status === "problema" ? ICON.alert : ICON.pen}<div>
-        <b>${a.status === "problema" ? "Assinatura com problema" : "Aguardando assinaturas"}</b>${quem ? ` · ${quem}` : ""}
+        <b>${a.status === "problema" ? "Assinatura com problema" : "Aguardando assinaturas"}</b>${lista.length ? ` · ${lista.length - faltam} de ${lista.length} assinaram` : ""}
         <div class="meta">Convites enviados em ${dt(a.enviadoEm)}${a.docStatus ? " · status na Assinafy: " + esc(a.docStatus) : ""}</div></div></div>
-      <div class="row-btns"><button class="btn btn-soft" data-a="afCheck" data-id="${v.id}">${ICON.refresh} Verificar assinaturas</button></div>`;
+      ${lista.length ? `<ul class="signers">${lista.map((sg) => signerLinha(v, sg)).join("")}</ul>` : ""}
+      <div class="row-btns"><button class="btn btn-soft" data-a="afCheck" data-id="${v.id}">${ICON.refresh} Atualizar status</button></div>`;
+  }
+  function signerLinha(v, sg) {
+    const key = esc(sg.signerId || sg.email);
+    const acoes = sg.assinou ? "" : `<div class="signer-acts">
+        ${sg.url ? `<button class="btn btn-soft" data-a="sgCopy" data-id="${v.id}" data-sg="${key}">${ICON.copy} Copiar link</button>
+        <a class="btn btn-wa" href="${waAssinatura(v, sg)}" target="_blank" rel="noopener">${ICON.wa} WhatsApp</a>` : ""}
+        <button class="btn btn-ghost" data-a="sgResend" data-id="${v.id}" data-sg="${key}">${ICON.refresh} Reenviar e-mail</button>
+      </div>`;
+    return `<li class="signer ${sg.assinou ? "done" : ""}">
+      <div class="signer-top"><div><div class="signer-role">${esc(sg.papel)}</div><div class="signer-name">${esc(sg.nome)}</div><div class="meta">${esc(sg.email)}</div></div>
+        <span class="status ${sg.assinou ? "green" : "amber"}">${sg.assinou ? "Assinou" : "Pendente"}</span></div>
+      ${sg.reenviadoEm && !sg.assinou ? `<div class="meta">E-mail reenviado em ${dt(sg.reenviadoEm)}</div>` : ""}
+      ${acoes}</li>`;
+  }
+  const acharSigner = (v, key) => (v.assinafy?.signers || []).find((s) => s.signerId === key || s.email === key);
+  function waAssinatura(v, sg) {
+    const nome = sg.nome ? sg.nome.split(" ")[0] : "";
+    const txt = `Olá${nome ? ", " + nome : ""}! Segue o link para assinar eletronicamente o termo de vistoria de ${v.tipo.toLowerCase()} do imóvel ${v.imovel.apelido}:\n\n${sg.url}\n\nA Assinafy vai pedir um código enviado para o seu e-mail (${sg.email}) para confirmar que é você.`;
+    return "https://wa.me/?text=" + encodeURIComponent(txt);
   }
   function vCard(v) {
     const [lbl, cls] = STATUS[v.status] || [v.status, "gray"];
@@ -186,6 +207,7 @@
           <div class="field"><span>Tipo</span><div class="seg"><label><input type="radio" name="tipo" value="Entrada" checked><span>Entrada</span></label><label><input type="radio" name="tipo" value="Saída"><span>Saída</span></label></div></div>
           <label class="field"><span>Nome do vistoriador <em>opcional</em></span><input name="vistoriadorNome" placeholder="Já vem preenchido para ele"></label>
         </div>
+        <label class="check compact"><input type="checkbox" name="vistoriadorEhLocatario"><span>O(a) próprio(a) locatário(a) vai fazer a vistoria</span></label>
         <button class="btn btn-primary btn-block">${ICON.link} Criar link da vistoria</button>
       </form>` : `<p class="empty">Cadastre um imóvel primeiro. <button class="link" data-a="tab" data-t="imoveis">Ir para Imóveis</button></p>`}
     </section>
@@ -339,11 +361,15 @@
       signing = {
         id: v.id, busy: false, step: "",
         message: `Olá! Segue o termo de vistoria de ${v.tipo.toLowerCase()} do imóvel ${v.imovel.apelido} para assinatura.`,
-        signers: [
-          { papel: "Locador", nome: S.settings.locadorNome, email: S.settings.locadorEmail, on: true },
-          { papel: "Locatário(a)", nome: p.locatario?.nome || v.imovel.locatario, email: p.locatario?.email || v.imovel.locatarioEmail || "", on: true },
-          { papel: "Vistoriador(a)", nome: p.vistoriador?.nome || v.vistoriadorNome, email: p.vistoriador?.email || "", on: !!p.vistoriador?.email },
-        ],
+        signers: (() => {
+          const loc = { papel: "Locatário(a)", nome: p.locatario?.nome || v.imovel.locatario, email: p.locatario?.email || v.imovel.locatarioEmail || "", on: true };
+          const vis = { papel: "Vistoriador(a)", nome: p.vistoriador?.nome || v.vistoriadorNome, email: p.vistoriador?.email || "", on: !!p.vistoriador?.email };
+          const mesma = p.mesmaPessoa || v.vistoriadorEhLocatario || (vis.email && vis.email.toLowerCase() === (loc.email || "").toLowerCase());
+          return [
+            { papel: "Locador", nome: S.settings.locadorNome, email: S.settings.locadorEmail, on: true },
+            ...(mesma ? [{ ...loc, papel: "Locatário(a) e vistoriador(a)" }] : [loc, vis]),
+          ];
+        })(),
       };
       render();
     },
@@ -379,12 +405,27 @@
         toast(e.message, "error");
       }
     },
+    sgCopy(t) {
+      const sg = acharSigner(findV(t.dataset.id), t.dataset.sg);
+      if (sg?.url) copiar(sg.url, `Link de ${sg.nome.split(" ")[0]} copiado`);
+    },
+    async sgResend(t) {
+      const v = findV(t.dataset.id), sg = acharSigner(v, t.dataset.sg);
+      if (!sg) return;
+      t.disabled = true; t.innerHTML = '<i class="spin"></i> Reenviando';
+      try {
+        const r = await api("POST", `/api/admin/vistorias/${v.id}/assinafy/resend`, { signerId: sg.signerId, email: sg.email });
+        await refresh();
+        toast(r.enviado ? `E-mail reenviado para ${r.nome}` : `A Assinafy não confirmou o envio para ${r.nome}. Use Copiar link ou WhatsApp.`, r.enviado ? "ok" : "warn");
+      } catch (e) { toast(e.message, "error"); await refresh().catch(() => {}); }
+    },
     async afCheck(t) {
       t.disabled = true;
       try {
         const r = await api("GET", `/api/admin/vistorias/${t.dataset.id}/assinafy/status`);
         await refresh();
-        toast(r.assinafy.status === "assinado" ? "Tudo assinado. O PDF assinado foi salvo no Drive." : "Ainda faltam assinaturas", r.assinafy.status === "assinado" ? "ok" : "");
+        const falta = (r.assinafy.signers || []).filter((s) => !s.assinou).map((s) => s.nome.split(" ")[0]);
+        toast(r.assinafy.status === "assinado" ? "Tudo assinado. O PDF assinado foi salvo no Drive." : falta.length ? `Falta assinar: ${falta.join(", ")}` : "Ainda faltam assinaturas", r.assinafy.status === "assinado" ? "ok" : "");
       } catch (e) { toast(e.message, "error"); t.disabled = false; }
     },
     async connect() { try { const r = await api("GET", "/api/admin/google/auth-url"); location.href = r.url; } catch (e) { toast(e.message, "error"); } },
@@ -429,7 +470,7 @@
         return;
       }
       if (f.id === "nova-form") {
-        const r = await api("POST", "/api/admin/vistorias", { imovelId: fd.get("imovelId"), tipo: fd.get("tipo"), vistoriadorNome: fd.get("vistoriadorNome") });
+        const r = await api("POST", "/api/admin/vistorias", { imovelId: fd.get("imovelId"), tipo: fd.get("tipo"), vistoriadorNome: fd.get("vistoriadorNome"), vistoriadorEhLocatario: fd.get("vistoriadorEhLocatario") === "on" });
         created = r.vistoria; preImovel = r.vistoria.imovelId;
         await refresh();
         document.getElementById("link-card")?.scrollIntoView({ behavior: "smooth", block: "center" });

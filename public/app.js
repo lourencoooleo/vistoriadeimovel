@@ -6,7 +6,7 @@
   const app = document.getElementById("app");
   const token = new URLSearchParams(location.search).get("v");
   let C = null, D = null, screen = "intro", roomIdx = 0;
-  let lastPartes = null, nFotosEnviadas = 0, lastPdf = null, lastData = null, sending = false, sendState = null;
+  let linksAgora = [], lastPartes = null, nFotosEnviadas = 0, lastPdf = null, lastData = null, sending = false, sendState = null;
   const openObs = new Set();
   const urlCache = new Map();
 
@@ -37,6 +37,8 @@
   const fmtDataHora = (dt) => dt.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", "");
   const plural = (n, s, p) => `${n} ${n === 1 ? s : p}`;
   const pk = (id) => `photo:${token}:${id}`;
+  // quando o(a) locatário(a) faz a própria vistoria, os dados dele(a) valem para os dois papéis
+  const pessoaVist = () => (D.mesmaPessoa ? D.locatario : D.vistoriador);
 
   let toastT;
   function toast(msg, kind = "", ms) {
@@ -198,6 +200,7 @@
       chaves: { qtd: "", desc: "", declarado: false },
       geral: { estado: "", obs: "", fotos: [] },
       locatario: { nome: C.imovel.locatario || "", cpf: C.imovel.locatarioCpf || "", email: C.imovel.locatarioEmail || "" },
+      mesmaPessoa: !!C.vistoriadorEhLocatario,
       declaracao: false, photos: {}, uploaded: {},
     };
   }
@@ -226,6 +229,14 @@
       <h1 class="room-title">${esc(title)}</h1>${sub ? `<div class="progress-label">${esc(sub)}</div>` : ""}</header>`;
   }
 
+  // nome, e-mail e CPF + a opção "sou o(a) locatário(a)"
+  function quemCampos(alvo) {
+    const P = D[alvo];
+    return `<label class="check compact"><input type="checkbox" data-bind="mesmaPessoa" data-rerender="1" ${D.mesmaPessoa ? "checked" : ""}><span>Sou o(a) locatário(a) deste imóvel e estou fazendo a minha própria vistoria</span></label>
+        <label class="field"><span>Seu nome completo</span><input data-bind="${alvo}.nome" value="${esc(P.nome)}" autocomplete="name" placeholder="Nome de quem faz a vistoria"></label>
+        <label class="field"><span>E-mail</span><input type="email" data-bind="${alvo}.email" value="${esc(P.email)}" autocomplete="email" inputmode="email" placeholder="Para receber o termo e assinar"></label>
+        <label class="field"><span>CPF <em>opcional</em></span><input data-bind="${alvo}.cpf" value="${esc(P.cpf)}" inputmode="numeric" placeholder="000.000.000-00"></label>`;
+  }
   function renderIntro() {
     const im = C.imovel;
     app.innerHTML = `
@@ -245,9 +256,7 @@
       </section>
       <section class="card">
         <h2>Seus dados</h2>
-        <label class="field"><span>Seu nome completo</span><input data-bind="vistoriador.nome" value="${esc(D.vistoriador.nome)}" autocomplete="name" placeholder="Nome de quem faz a vistoria"></label>
-        <label class="field"><span>E-mail</span><input type="email" data-bind="vistoriador.email" value="${esc(D.vistoriador.email)}" autocomplete="email" inputmode="email" placeholder="Para receber o termo e assinar"></label>
-        <label class="field"><span>CPF <em>opcional</em></span><input data-bind="vistoriador.cpf" value="${esc(D.vistoriador.cpf)}" inputmode="numeric" placeholder="000.000.000-00"></label>
+        ${quemCampos(D.mesmaPessoa ? "locatario" : "vistoriador")}
         <label class="field"><span>Data da vistoria</span><input type="date" data-bind="data" value="${esc(D.data)}"></label>
       </section>
     </main>
@@ -377,21 +386,22 @@
           ? `<h3 class="attn-title">Pontos de atenção</h3><ul class="attn">${attn.map((a) => `<li><span class="badge est-${CLS[a.estado]}">${a.estado}</span><span>${esc(a.comodo)} · ${esc(a.item)}${a.fotos ? "" : ' <em class="nofoto">sem foto</em>'}</span></li>`).join("")}</ul>`
           : `<p class="hint" style="margin:0">${ICON.check}<span>Nenhum item regular ou ruim.</span></p>`}
       </section>
-      <section class="card"><h2>${ICON.user} Vistoriador(a)</h2>
+      <label class="check" style="margin-bottom:14px"><input type="checkbox" data-bind="mesmaPessoa" data-rerender="1" ${D.mesmaPessoa ? "checked" : ""}><span>O(a) locatário(a) é quem está fazendo esta vistoria</span></label>
+      ${D.mesmaPessoa ? "" : `<section class="card"><h2>${ICON.user} Vistoriador(a)</h2>
         <label class="field"><span>Nome completo</span><input data-bind="vistoriador.nome" value="${esc(D.vistoriador.nome)}" autocomplete="name"></label>
         <div class="grid2">
           <label class="field"><span>E-mail</span><input type="email" data-bind="vistoriador.email" value="${esc(D.vistoriador.email)}" inputmode="email" autocomplete="email"></label>
           <label class="field"><span>CPF <em>opcional</em></span><input data-bind="vistoriador.cpf" value="${esc(D.vistoriador.cpf)}" inputmode="numeric"></label>
         </div>
-      </section>
-      <section class="card"><h2>${ICON.user} Locatário(a)</h2>
+      </section>`}
+      <section class="card"><h2>${ICON.user} ${D.mesmaPessoa ? "Locatário(a) e vistoriador(a)" : "Locatário(a)"}</h2>
         <label class="field"><span>Nome completo</span><input data-bind="locatario.nome" value="${esc(D.locatario.nome)}"></label>
         <div class="grid2">
           <label class="field"><span>E-mail</span><input type="email" data-bind="locatario.email" value="${esc(D.locatario.email)}" inputmode="email" placeholder="Confira com o(a) locatário(a)"></label>
           <label class="field"><span>CPF <em>opcional</em></span><input data-bind="locatario.cpf" value="${esc(D.locatario.cpf)}" inputmode="numeric"></label>
         </div>
       </section>
-      <section class="card note">${ICON.send} Ao enviar, o termo vai para o responsável e <b>você, o(a) locatário(a) e ${esc(C.locadorNome || "o locador")}</b> recebem por e-mail o convite para assinar eletronicamente. Confira os e-mails com atenção.</section>
+      <section class="card note">${ICON.send} Ao enviar, o termo vai para o responsável e <b>${D.mesmaPessoa ? "você" : "você, o(a) locatário(a)"} e ${esc(C.locadorNome || "o locador")}</b> recebem por e-mail o convite para assinar eletronicamente. Confira os e-mails com atenção.</section>
       <label class="check"><input type="checkbox" data-bind="declaracao" ${D.declaracao ? "checked" : ""}><span>Declaro que as informações e fotos registradas refletem fielmente o estado do imóvel nesta data.</span></label>
     </main>
     <div class="cta-bar"><div><button class="btn btn-primary btn-block" data-a="send">${ICON.send} Enviar e pedir assinaturas</button></div></div>`;
@@ -400,7 +410,7 @@
   // ---------- eventos ----------
   const actions = {
     start() {
-      if (!D.vistoriador.nome.trim()) return toast("Informe seu nome para começar", "error");
+      if (!pessoaVist().nome.trim()) return toast("Informe seu nome para começar", "error");
       D.iniciado = true; save(); go("home");
     },
     intro: () => go("intro"),
@@ -455,7 +465,7 @@
     async retrySign(t) {
       t.disabled = true; t.innerHTML = '<i class="spin"></i> Enviando os convites...';
       let err = null;
-      try { await pedirAssinaturas(); } catch (e) { err = e.message || "Falha ao enviar os convites."; }
+      try { linksAgora = (await pedirAssinaturas()).links || []; } catch (e) { err = e.message || "Falha ao enviar os convites."; }
       renderFim(err);
     },
     downloadPdf() {
@@ -521,7 +531,7 @@
       imovel: { apelido: C.imovel.apelido, endereco: C.imovel.endereco },
       locador: { nome: C.locadorNome || "", cpf: C.locadorCpf || "", email: C.locadorEmail || "" },
       locatario: { nome: D.locatario.nome.trim(), cpf: D.locatario.cpf.trim(), email: D.locatario.email.trim() },
-      vistoriador: { nome: D.vistoriador.nome.trim(), cpf: D.vistoriador.cpf.trim(), email: D.vistoriador.email.trim() },
+      vistoriador: { nome: pessoaVist().nome.trim(), cpf: pessoaVist().cpf.trim(), email: pessoaVist().email.trim(), mesmaPessoa: !!D.mesmaPessoa },
       rooms: rooms.map((r) => ({ nome: r.nome, obs: r.obs, itens: r.itens, fotos: pick(r.nums) })),
       medidores: { energia: { leitura: leit(D.medidores.energia.leitura, "kWh"), fotoNums: medE }, agua: { leitura: leit(D.medidores.agua.leitura, "m3"), fotoNums: medA } },
       chaves: { qtd: String(D.chaves.qtd || "").trim(), desc: D.chaves.desc.trim(), declarado: D.chaves.declarado },
@@ -571,8 +581,10 @@
 
   function validar() {
     const mail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e || "").trim());
-    if (!D.vistoriador.nome.trim()) return "Informe o nome do vistoriador.";
-    if (!mail(D.vistoriador.email)) return "Informe um e-mail válido do vistoriador. Ele é usado na assinatura eletrônica.";
+    if (!D.mesmaPessoa) {
+      if (!D.vistoriador.nome.trim()) return "Informe o nome do vistoriador.";
+      if (!mail(D.vistoriador.email)) return "Informe um e-mail válido do vistoriador. Ele é usado na assinatura eletrônica.";
+    }
     if (!D.locatario.nome.trim()) return "Informe o nome do(a) locatário(a).";
     if (!mail(D.locatario.email)) return "Informe um e-mail válido do(a) locatário(a). Ele é usado na assinatura eletrônica.";
     if (!D.declaracao) return "Marque a declaração no fim da página.";
@@ -599,7 +611,7 @@
       lastPdf = blob;
 
       setStep("pasta");
-      await retry(() => call("POST", `/api/v/${token}/start`, { vistoriador: D.vistoriador.nome.trim(), data: D.data }));
+      await retry(() => call("POST", `/api/v/${token}/start`, { vistoriador: pessoaVist().nome.trim(), data: D.data }));
 
       setStep("fotos");
       for (let k = 0; k < fotos.length; k++) {
@@ -627,8 +639,9 @@
 
       setStep("fim");
       const partes = lastPartes = {
-        vistoriador: { nome: D.vistoriador.nome.trim(), cpf: D.vistoriador.cpf.trim(), email: D.vistoriador.email.trim() },
+        vistoriador: { nome: pessoaVist().nome.trim(), cpf: pessoaVist().cpf.trim(), email: pessoaVist().email.trim() },
         locatario: { nome: D.locatario.nome.trim(), cpf: D.locatario.cpf.trim(), email: D.locatario.email.trim() },
+        mesmaPessoa: !!D.mesmaPessoa,
       };
       await retry(() => call("POST", `/api/v/${token}/finish`, { resumo: resumo(), dados: lastData, partes }));
       await limpar();
@@ -636,7 +649,7 @@
 
       setStep("assin");
       let afErro = null;
-      try { await pedirAssinaturas(); } catch (e) { console.error(e); afErro = e.message || "Falha ao enviar os convites."; }
+      try { linksAgora = (await pedirAssinaturas()).links || []; } catch (e) { console.error(e); afErro = e.message || "Falha ao enviar os convites."; }
       renderFim(afErro);
     } catch (e) {
       console.error(e);
@@ -671,7 +684,9 @@
            <div class="banner warn" style="text-align:left">${ICON.alert}<div>${esc(afErro)}</div></div>
            <button class="btn btn-primary btn-block" data-a="retrySign">${ICON.send} Tentar enviar os convites de novo</button>
            <p class="hint small" style="justify-content:center;margin-top:12px">Se não der certo, avise o responsável: ele consegue enviar pelo painel.</p>`
-        : `<p>O termo e ${fotos} já estão com o responsável. <b>Você, o(a) locatário(a) e o locador</b> vão receber por e-mail o convite para assinar eletronicamente. Se não aparecer, confira a caixa de spam.</p>`}
+        : `<p>O termo e ${fotos} já estão com o responsável, e os convites de assinatura foram enviados por e-mail.${linksAgora.length ? " Para não depender do e-mail, quem está aí pode assinar agora:" : " Se não aparecer, confira a caixa de spam."}</p>
+           ${linksAgora.length ? `<div class="sign-now">${linksAgora.map((l) => `<a class="btn btn-primary" href="${esc(l.url)}" target="_blank" rel="noopener">${ICON.pen}<span>Assinar agora<small>${esc(l.papel)} · ${esc(l.nome)}</small></span></a>`).join("")}</div>
+           <p class="hint small" style="justify-content:center">A Assinafy pede um código enviado para o e-mail de quem assina.</p>` : ""}`}
       ${lastPdf ? `<button class="btn btn-soft btn-block mt" data-a="downloadPdf">${ICON.file} Baixar uma cópia do PDF</button>` : ""}
     </main>`;
   }
@@ -695,6 +710,7 @@
     }
     D = await idb.get("draft:" + token).catch(() => null);
     if (!D || D.v !== 3) D = newDraft();
+    if (D.mesmaPessoa === undefined) D.mesmaPessoa = !!C.vistoriadorEhLocatario;
     screen = D.iniciado ? "home" : "intro";
     render();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
